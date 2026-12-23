@@ -1,121 +1,146 @@
+import 'dart:async';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
-void main() {
-  runApp(const MyApp());
+import 'data/fake_visit_api.dart';
+import 'data/visit_repository.dart';
+import 'models/visit.dart';
+import 'sync/sync_service.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final repository = await VisitRepository.open();
+  await repository.recoverInterrupted();
+  runApp(MaterialApp(home: StorageCheck(repository)));
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+// Temporary checkpoint until step 3.
+class StorageCheck extends StatefulWidget {
+  const StorageCheck(this.repository, {super.key});
+  final VisitRepository repository;
 
-  // This widget is the root of your application.
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+  State<StorageCheck> createState() => _StorageCheckState();
+}
+
+class _StorageCheckState extends State<StorageCheck> {
+  final api = FakeVisitApi(failureRate: 0);
+  late final sync = SyncService(widget.repository, api);
+  late final StreamSubscription<List<ConnectivityResult>> subscription;
+  late final AppLifecycleListener lifecycle;
+  bool connected = false;
+
+  @override
+  void initState() {
+    super.initState();
+    subscription = Connectivity().onConnectivityChanged.listen(
+      updateConnection,
     );
+    lifecycle = AppLifecycleListener(onResume: checkConnection);
+    checkConnection();
   }
-}
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
+  Future<void> checkConnection() async {
+    final results = await Connectivity().checkConnectivity();
+    if (mounted) updateConnection(results);
+  }
 
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+  void updateConnection(List<ConnectivityResult> results) {
+    setState(
+      () => connected = results.any((r) => r != ConnectivityResult.none),
+    );
+    sync.setOnline(connected && !api.offline);
+  }
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
+  void dispose() {
+    subscription.cancel();
+    lifecycle.dispose();
+    sync.setOnline(false);
+    super.dispose();
+  }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
+  Future<void> save() async {
+    try {
+      await widget.repository.save(
+        Visit(shopName: 'Sample shop', outcome: Outcome.noOrder),
+      );
+      unawaited(sync.run());
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Save failed: $error')));
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: Text(connected ? 'Sync check' : 'Sync check · No network'),
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+      body: Column(
+        children: [
+          SwitchListTile(
+            title: const Text('Simulate offline'),
+            value: api.offline,
+            onChanged: (value) {
+              setState(() => api.offline = value);
+              sync.setOnline(connected && !value);
+            },
+          ),
+          SwitchListTile(
+            title: const Text('Fail every upload'),
+            value: api.failureRate == 1,
+            onChanged: (value) =>
+                setState(() => api.failureRate = value ? 1 : 0),
+          ),
+          Wrap(
+            children: [
+              FilledButton(
+                onPressed: save,
+                child: const Text('Save sample visit'),
+              ),
+              TextButton(
+                onPressed: () => sync.run(manual: true),
+                child: const Text('Retry now'),
+              ),
+            ],
+          ),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: widget.repository,
+              builder: (context, _) => FutureBuilder(
+                future: widget.repository.today(),
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return Text('Read failed: ${snapshot.error}');
+                  }
+                  final visits = snapshot.data;
+                  if (visits == null) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  return ListView.builder(
+                    itemCount: visits.length,
+                    itemBuilder: (_, i) {
+                      final v = visits[i];
+                      return ListTile(
+                        title: Text(
+                          '${v.id.substring(0, 8)} · ${v.syncStatus.name}',
+                        ),
+                        subtitle: Text(
+                          'Attempts: ${v.attempts}  ${v.lastError ?? ""}',
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+          ),
+        ],
       ),
     );
   }
