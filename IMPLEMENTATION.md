@@ -75,4 +75,12 @@ Verification: static analysis passed, all six tests passed, and the Android debu
 - Found that reload returned a Future from setState, causing a Flutter debug assertion and stale count. Changed reload and startup retry to assign the Future in a synchronous block. Added test/visits_screen_test.dart for the empty-to-pending transition.
 - Rebuilt and verified QA_Field_02 immediately appeared pending offline. Reconnected with 100% failures and observed failed followed by automatic retry. Force-stopped with the row marked syncing in SQLite. On relaunch the same UUID synced. Set failures to 0% and tapped Retry sync. Both QA rows showed synced in storage and the UI reported 9 of 9 synced.
 - Flutter analysis passed and all seven tests passed. Offline testing used the simulation switch. Physical network transitions and the full timed 60-second interval were not independently exercised.
-- Submission still needs a project README with run instructions and next steps, plus confirmation of public repository visibility.
+- Public repository visibility remains unverified.
+
+## Submission documentation
+
+Replaced the Flutter starter README with the Android run command, automated checks and a repeatable offline demo. The demo forces failure and then success so reviewers can see both paths without relying on random timing.
+
+Documented why SQLite drives the UI, how a single worker prevents overlapping uploads and why retries reuse a UUID. The next improvement is Android WorkManager for retries while the app is closed.
+
+Checked the README against the Dart SDK constraint, menu labels and fake API defaults. This documentation update did not change app behavior.
