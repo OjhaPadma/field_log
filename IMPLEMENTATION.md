@@ -31,7 +31,7 @@ Step 1 persistence was verified on the emulator. Keep the existing database and 
 1. In lib/main.dart, startup resets interrupted uploads to pending before enabling sync. Attempts are preserved. Saving awaits the SQLite insert before requesting a pass.
 2. VisitRepository implements SyncStore. This small interface lets tests substitute an in-memory queue. The worker reads pending and failed visits across all dates, oldest first. The screen still reads today from SQLite.
 3. SyncService sets its running flag before awaiting anything. Additional requests queue one more pass, including visits saved during an upload. A manual request also sets a flag to skip retry deadlines. The worker releases the lock in finally.
-4. Each attempt writes syncing and increments attempts before calling VisitApi. Success clears the error and deadline. Failure records both and processing continues.
+4. Each upload writes syncing before calling VisitApi. Failure increments attempts and records the error and retry deadline. Success clears the error and deadline while preserving the failure count.
 5. Delays are 2, 4, 8, 16, 32 and then 60 seconds after failure. One timer tracks the earliest deadline. Deadlines survive restarts. The timer only runs while the app can execute. Connectivity changes and app resume trigger another check.
 
 ### Fake endpoint and test controls
@@ -43,7 +43,7 @@ Run `flutter pub get && flutter run -d emulator-5554` after stopping the previou
 - Watch existing pending visits sync. Enable **Simulate offline**, save twice, and check for pending with zero attempts. Disable it and watch uploads happen one at a time.
 - Enable **Fail every upload** and save. Watch failed rows retry automatically. Disable failures and tap **Retry now** to bypass the delay. The same ID prefix should become synced.
 - Stop the app while a row says syncing. Relaunch and check the same ID finishes with another attempt. Recovery may be too fast to see pending.
-- Tap retry repeatedly during a successful upload. The attempt count should increase only once.
+- Tap retry repeatedly during a successful upload. The failure count should stay unchanged.
 
 Verification: flutter analyze reported no issues, all five tests passed (two model and three sync), and the Android debug APK built successfully. The manual scenarios above remain to be checked on the emulator.
 
@@ -84,3 +84,9 @@ Replaced the Flutter starter README with the Android run command, automated chec
 Documented why SQLite drives the UI, how a single worker prevents overlapping uploads and why retries reuse a UUID. The next improvement is Android WorkManager for retries while the app is closed.
 
 Checked the README against the Dart SDK constraint, menu labels and fake API defaults. This documentation update did not change app behavior.
+
+## Retry tests
+
+The in-memory store and controlled API simulate failures without network calls. The new recovery test initially reported 3 attempts after two failures and a success. SyncService now counts failed calls only, so the result is 2. Existing stored counts are unchanged.
+
+The duplicate test simulates a server accepting a visit before its response is lost. The retry sends the same UUID. The fake server keeps one row and the local visit becomes synced.

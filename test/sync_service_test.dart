@@ -39,14 +39,24 @@ class ControlledApi implements VisitApi {
   final calls = <String>[];
   final started = Completer<void>();
   Completer<void>? gate;
-  bool fail = false;
+  final serverRows = <String, Visit>{};
+  int failuresRemaining = 0;
+  bool loseNextResponse = false;
 
   @override
   Future<void> upload(Visit visit) async {
     calls.add(visit.id);
     if (!started.isCompleted) started.complete();
-    if (fail) throw Exception('offline');
+    if (failuresRemaining > 0) {
+      failuresRemaining--;
+      throw Exception('offline');
+    }
     await gate?.future;
+    serverRows.putIfAbsent(visit.id, () => visit);
+    if (loseNextResponse) {
+      loseNextResponse = false;
+      throw TimeoutException('Response lost');
+    }
   }
 }
 
@@ -78,14 +88,21 @@ void main() {
     },
   );
 
-  test('failure persists backoff and manual retry reuses the UUID', () async {
-    api.fail = true;
+  test('a failed upload keeps the visit and records the error', () async {
+    final id = store.rows.single.id;
+    api.failuresRemaining = 1;
     await sync.setOnline(true);
     final failed = store.rows.single;
+    expect(failed.id, id);
     expect(failed.syncStatus, SyncStatus.failed);
     expect(failed.attempts, 1);
     expect(failed.lastError, contains('offline'));
     expect(failed.nextRetryAt!.isAfter(DateTime.now()), isTrue);
+    await sync.run();
+    expect(api.calls, [id]);
+  });
+
+  test('exponential backoff stops at 60 seconds', () {
     expect(List.generate(7, (i) => SyncService.backoff(i + 1).inSeconds), [
       2,
       4,
@@ -95,15 +112,41 @@ void main() {
       60,
       60,
     ]);
-    api.fail = false;
-    await sync.run();
-    expect(api.calls, [failed.id]);
-    await sync.run(manual: true);
-    expect(api.calls, [failed.id, failed.id]);
-    expect(store.rows.single.syncStatus, SyncStatus.synced);
-    expect(store.rows.single.lastError, isNull);
-    expect(store.rows.single.nextRetryAt, isNull);
   });
+
+  test('two failures then success retain two failed attempts', () async {
+    final id = store.rows.single.id;
+    api.failuresRemaining = 2;
+    await sync.setOnline(true);
+    await sync.run(manual: true);
+    expect(store.rows.single.syncStatus, SyncStatus.failed);
+    expect(store.rows.single.attempts, 2);
+
+    await sync.run(manual: true);
+    final saved = store.rows.single;
+    expect(api.calls, [id, id, id]);
+    expect(saved.syncStatus, SyncStatus.synced);
+    expect(saved.attempts, 2);
+    expect(saved.lastError, isNull);
+    expect(saved.nextRetryAt, isNull);
+  });
+
+  test(
+    'retry after a lost response creates no duplicate on the server',
+    () async {
+      final id = store.rows.single.id;
+      api.loseNextResponse = true;
+      await sync.setOnline(true);
+      expect(store.rows.single.syncStatus, SyncStatus.failed);
+      expect(api.serverRows.keys.single, id);
+
+      await sync.run(manual: true);
+      expect(api.calls, [id, id]);
+      expect(api.serverRows.keys.single, id);
+      expect(store.rows.single.id, id);
+      expect(store.rows.single.syncStatus, SyncStatus.synced);
+    },
+  );
 
   test('concurrent triggers queue a pass for newly saved visits', () async {
     api.gate = Completer();

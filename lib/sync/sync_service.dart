@@ -70,11 +70,11 @@ class SyncService {
   }
 
   Future<DateTime?> _upload(Visit visit) async {
-    final attempts = visit.attempts + 1;
-    await _store.updateSync(visit.id, SyncStatus.syncing, attempts);
+    await _store.updateSync(visit.id, SyncStatus.syncing, visit.attempts);
     try {
       await _api.upload(visit);
     } catch (error) {
+      final attempts = visit.attempts + 1;
       final retry = DateTime.now().toUtc().add(backoff(attempts));
       await _store.updateSync(
         visit.id,
@@ -85,7 +85,7 @@ class SyncService {
       );
       return retry;
     }
-    await _store.updateSync(visit.id, SyncStatus.synced, attempts);
+    await _store.updateSync(visit.id, SyncStatus.synced, visit.attempts);
     return null;
   }
 }
