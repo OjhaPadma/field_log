@@ -46,3 +46,33 @@ Run `flutter pub get && flutter run -d emulator-5554` after stopping the previou
 - Tap retry repeatedly during a successful upload. The attempt count should increase only once.
 
 Verification: flutter analyze reported no issues, all five tests passed (two model and three sync), and the Android debug APK built successfully. The manual scenarios above remain to be checked on the emulator.
+
+## Step 3 — Screens
+
+Step 2 sync was verified on the emulator. Replace the sample controls with a daily list and a form. Keep the same database, including any sample visits. Use Flutter state for form input and connectivity, and reload saved visits on repository notifications.
+
+### Follow a visit through the code
+
+1. lib/main.dart opens SQLite and recovers interrupted attempts before showing the list. A failed open has a retry action.
+2. lib/ui/visits_screen.dart listens to the repository. Each write replaces the Future that FutureBuilder uses to display today's rows. The count and cards come from that same query. Midnight and resume refresh the local date range.
+3. lib/ui/log_visit_screen.dart validates the trimmed shop name and required outcome. Save is disabled during the insert. A failed write keeps the form open with its input intact.
+4. The save callback awaits the insert, then starts sync without waiting for the network. The confirmation means the visit is on this phone. Only the synced badge means the API accepted it.
+5. lib/ui/visit_card.dart shows local time, outcome, note and status. Retry sync and pull-to-refresh both retry the whole queue across dates, bypassing backoff. The existing worker still prevents overlap.
+
+### Emulator checklist
+
+- Open the three-dot menu and select 0% upload failures for predictable success. The default is 20%. Choosing 100% replaces the previous failure switch.
+- Turn on Simulate offline. Tap Log visit and try a blank shop and missing outcome. Fill both, add a note and save. Check that the newest visit is pending and the total increased.
+- Turn simulation off with a working connection. Check the badge and synced count. At 100% failure, save another visit and wait for the error. Change to 0% and pull down or tap Retry sync.
+- Restart to check persistence. Simulation settings reset at startup. Existing sample rows are retained, so the empty state appears on a day with no visits.
+
+Verification: static analysis passed, all six tests passed, and the Android debug APK built. The new widget test exercises validation, a failed insert and retry with preserved input. Manual testing of the finished screens is pending.
+
+## Android emulator verification
+
+- Ran flutter pub get and launched with flutter run -d emulator-5554 --no-resident. The original seven visits were present.
+- Blank submission showed both required-field errors. Saved QA_Field_01 with a note while simulated offline.
+- Found that reload returned a Future from setState, causing a Flutter debug assertion and stale count. Changed reload and startup retry to assign the Future in a synchronous block. Added test/visits_screen_test.dart for the empty-to-pending transition.
+- Rebuilt and verified QA_Field_02 immediately appeared pending offline. Reconnected with 100% failures and observed failed followed by automatic retry. Force-stopped with the row marked syncing in SQLite. On relaunch the same UUID synced. Set failures to 0% and tapped Retry sync. Both QA rows showed synced in storage and the UI reported 9 of 9 synced.
+- Flutter analysis passed and all seven tests passed. Offline testing used the simulation switch. Physical network transitions and the full timed 60-second interval were not independently exercised.
+- Submission still needs a project README with run instructions and next steps, plus confirmation of public repository visibility.
